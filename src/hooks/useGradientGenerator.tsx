@@ -1,4 +1,5 @@
 import { useState, useCallback } from 'react';
+// eslint-disable-next-line @typescript-eslint/no-unused-vars
 import { generateRandomSVG } from '@/lib/services/gradientGenerator';
 import { colorToParam } from '@/lib/utils';
 
