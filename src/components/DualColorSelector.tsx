@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import { ColorWheel } from './ColorWheel';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -8,7 +8,6 @@ import {
   generateColorHarmonies, 
   getRecommendedHarmony, 
   ColorHarmony,
-  ColorHarmonyType,
   generateGradientPreview 
 } from '@/lib/colorRecommendation';
 import { 
@@ -16,7 +15,8 @@ import {
   Sparkles, 
   Shuffle, 
   Check,
-  Info
+  Info,
+  Star
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 
@@ -29,18 +29,6 @@ interface DualColorSelectorProps {
   className?: string;
 }
 
-// Harmony type labels for future use (i18n support)
-// eslint-disable-next-line @typescript-eslint/no-unused-vars
-const _harmonyTypeLabels: Record<ColorHarmonyType, { name: string; description: string }> = {
-  complementary: { name: '互补色', description: '色轮上相对位置的颜色，对比强烈' },
-  analogous: { name: '类似色', description: '色轮上相邻的颜色，和谐统一' },
-  triadic: { name: '三角色', description: '色轮上均匀分布的三个颜色' },
-  splitComplementary: { name: '分裂互补色', description: '基础色加互补色两侧的颜色' },
-  tetradic: { name: '四角色', description: '色轮上形成矩形的四个颜色' },
-  monochromatic: { name: '单色', description: '同一色相的不同明度' },
-  square: { name: '方形色', description: '色轮上均匀分布的四个颜色' }
-};
-
 export function DualColorSelector({
   colors,
   onColorsChange,
@@ -51,18 +39,18 @@ export function DualColorSelector({
   const [primaryColor, setPrimaryColor] = useState(colors[0] || '#5135FF');
   const [secondaryColor, setSecondaryColor] = useState(colors[1] || '#FF5828');
   const [harmonies, setHarmonies] = useState<ColorHarmony[]>([]);
-  const [selectedHarmony, setSelectedHarmony] = useState<ColorHarmony | null>(null);
-  const [recommendedHarmony, setRecommendedHarmony] = useState<ColorHarmony | null>(null);
+  const [selectedHarmonyType, setSelectedHarmonyType] = useState<string | null>(null);
 
-  // 当主色变化时，生成配色方案
+  const recommendedHarmony = useMemo(() => {
+    if (harmonies.length === 0) return null;
+    return getRecommendedHarmony(primaryColor, harmonies);
+  }, [primaryColor, harmonies]);
+
   useEffect(() => {
     const newHarmonies = generateColorHarmonies(primaryColor);
     setHarmonies(newHarmonies);
-    const recommended = getRecommendedHarmony(primaryColor, newHarmonies);
-    setRecommendedHarmony(recommended);
   }, [primaryColor]);
 
-  // 同步外部颜色变化
   useEffect(() => {
     if (colors.length >= 2) {
       setPrimaryColor(colors[0]);
@@ -70,242 +58,148 @@ export function DualColorSelector({
     }
   }, [colors]);
 
-  // 应用颜色到父组件
-  const applyColors = useCallback((newColors: string[]) => {
+  const updateColors = useCallback((newColors: string[]) => {
     const limitedColors = newColors.slice(0, maxColors);
     onColorsChange(limitedColors);
   }, [maxColors, onColorsChange]);
 
-  // 处理主色变化
   const handlePrimaryChange = useCallback((color: string) => {
     setPrimaryColor(color);
+    
     if (mode === 'recommend' && recommendedHarmony) {
-      // 推荐模式下，使用推荐方案的配色
-      applyColors(recommendedHarmony.colors);
+      updateColors(recommendedHarmony.colors);
     } else {
-      // 自由模式下，只更新主色
       const newColors = [color, secondaryColor, ...colors.slice(2)];
-      applyColors(newColors);
+      updateColors(newColors);
     }
-  }, [mode, recommendedHarmony, secondaryColor, colors, applyColors]);
+  }, [mode, recommendedHarmony, secondaryColor, colors, updateColors]);
 
-  // 处理次色变化（只在自由模式下）
   const handleSecondaryChange = useCallback((color: string) => {
     setSecondaryColor(color);
     const newColors = [primaryColor, color, ...colors.slice(2)];
-    applyColors(newColors);
-  }, [primaryColor, colors, applyColors]);
+    updateColors(newColors);
+  }, [primaryColor, colors, updateColors]);
 
-  // 选择配色方案
   const selectHarmony = useCallback((harmony: ColorHarmony) => {
-    setSelectedHarmony(harmony);
-    applyColors(harmony.colors);
-    // 更新主次色显示
+    setSelectedHarmonyType(harmony.type);
+    updateColors(harmony.colors);
+    
     if (harmony.colors.length >= 2) {
       setPrimaryColor(harmony.colors[0]);
       setSecondaryColor(harmony.colors[1]);
     }
-  }, [applyColors]);
+  }, [updateColors]);
 
-  // 随机生成颜色
   const randomizeColors = useCallback(() => {
     const randomHue = Math.floor(Math.random() * 360);
     const newPrimary = generateRandomColor(randomHue);
     const newSecondary = generateRandomColor((randomHue + 180) % 360);
     setPrimaryColor(newPrimary);
     setSecondaryColor(newSecondary);
-    applyColors([newPrimary, newSecondary]);
-  }, [applyColors]);
+    setSelectedHarmonyType(null);
+    updateColors([newPrimary, newSecondary]);
+  }, [updateColors]);
 
-  // 切换模式
   const handleModeChange = useCallback((newMode: SelectionMode) => {
     setMode(newMode);
+    setSelectedHarmonyType(null);
+    
     if (newMode === 'recommend' && recommendedHarmony) {
-      applyColors(recommendedHarmony.colors);
+      updateColors(recommendedHarmony.colors);
     } else {
-      applyColors([primaryColor, secondaryColor]);
+      updateColors([primaryColor, secondaryColor]);
     }
-  }, [recommendedHarmony, primaryColor, secondaryColor, applyColors]);
+  }, [recommendedHarmony, primaryColor, secondaryColor, updateColors]);
+
+  const sortedHarmonies = useMemo(() => {
+    return [...harmonies].sort((a, b) => b.score - a.score);
+  }, [harmonies]);
 
   return (
     <div className={cn("space-y-6", className)}>
-      {/* 模式切换 */}
-      <div className="flex gap-2 p-1 bg-muted rounded-xl">
-        <button
+      <div className="flex gap-2 p-1 bg-muted/80 rounded-xl backdrop-blur-sm">
+        <ModeButton
+          active={mode === 'free'}
           onClick={() => handleModeChange('free')}
-          className={cn(
-            "flex-1 flex items-center justify-center gap-2 py-2.5 px-4 rounded-lg text-sm font-medium transition-all",
-            mode === 'free' 
-              ? "bg-background text-foreground shadow-sm" 
-              : "text-muted-foreground hover:text-foreground"
-          )}
-        >
-          <Palette className="w-4 h-4" />
-          自由选择
-        </button>
-        <button
+          icon={<Palette className="w-4 h-4" />}
+          label="自由选择"
+        />
+        <ModeButton
+          active={mode === 'recommend'}
           onClick={() => handleModeChange('recommend')}
-          className={cn(
-            "flex-1 flex items-center justify-center gap-2 py-2.5 px-4 rounded-lg text-sm font-medium transition-all",
-            mode === 'recommend' 
-              ? "bg-background text-foreground shadow-sm" 
-              : "text-muted-foreground hover:text-foreground"
-          )}
-        >
-          <Sparkles className="w-4 h-4" />
-          推荐选择
-        </button>
+          icon={<Sparkles className="w-4 h-4" />}
+          label="推荐选择"
+        />
       </div>
 
-      {/* 色轮区域 */}
-      <div className="bg-card rounded-2xl border border-border p-6">
+      <div className="bg-card rounded-2xl border border-border/50 p-6 shadow-sm">
         <div className="flex flex-col items-center gap-6">
-          {/* 色轮 */}
           <ColorWheel
             primaryColor={primaryColor}
             secondaryColor={secondaryColor}
             onPrimaryChange={handlePrimaryChange}
             onSecondaryChange={handleSecondaryChange}
             size={260}
+            disabled={mode === 'recommend'}
           />
 
-          {/* 颜色输入 */}
           <div className="w-full grid grid-cols-2 gap-4">
-            <div className="space-y-2">
-              <label className="text-xs font-medium text-muted-foreground">主色</label>
-              <div className="flex gap-2">
-                <Input
-                  type="color"
-                  value={primaryColor}
-                  onChange={(e) => handlePrimaryChange(e.target.value)}
-                  className="w-12 h-10 p-1 rounded-lg cursor-pointer"
-                />
-                <Input
-                  type="text"
-                  value={primaryColor.toUpperCase()}
-                  onChange={(e) => handlePrimaryChange(e.target.value)}
-                  className="flex-1 font-mono text-sm uppercase"
-                />
-              </div>
-            </div>
-            <div className="space-y-2">
-              <label className="text-xs font-medium text-muted-foreground">次色</label>
-              <div className="flex gap-2">
-                <Input
-                  type="color"
-                  value={secondaryColor}
-                  onChange={(e) => handleSecondaryChange(e.target.value)}
-                  className="w-12 h-10 p-1 rounded-lg cursor-pointer"
-                  disabled={mode === 'recommend'}
-                />
-                <Input
-                  type="text"
-                  value={secondaryColor.toUpperCase()}
-                  onChange={(e) => handleSecondaryChange(e.target.value)}
-                  className="flex-1 font-mono text-sm uppercase"
-                  disabled={mode === 'recommend'}
-                />
-              </div>
-            </div>
+            <ColorInput
+              label="主色"
+              value={primaryColor}
+              onChange={handlePrimaryChange}
+            />
+            <ColorInput
+              label="次色"
+              value={secondaryColor}
+              onChange={handleSecondaryChange}
+              disabled={mode === 'recommend'}
+            />
           </div>
 
-          {/* 随机按钮 */}
           <Button
             variant="outline"
             size="sm"
             onClick={randomizeColors}
-            className="w-full"
+            className="w-full h-10 gap-2 hover:bg-muted/50 transition-colors"
           >
-            <Shuffle className="w-4 h-4 mr-2" />
+            <Shuffle className="w-4 h-4" />
             随机颜色
           </Button>
         </div>
       </div>
 
-      {/* 推荐模式下的配色方案 */}
       {mode === 'recommend' && harmonies.length > 0 && (
         <div className="space-y-4">
-          <div className="flex items-center gap-2 pb-2 border-b border-border">
+          <div className="flex items-center gap-2 pb-2 border-b border-border/50">
             <Sparkles className="w-5 h-5 text-primary" />
             <h3 className="font-display font-semibold text-lg">配色方案</h3>
           </div>
 
-          {/* 推荐方案 */}
           {recommendedHarmony && (
-            <div className="bg-primary/5 rounded-xl p-4 border border-primary/20">
-              <div className="flex items-center gap-2 mb-3">
-                <span className="px-2 py-0.5 bg-primary text-primary-foreground text-xs font-medium rounded-full">
-                  推荐
-                </span>
-                <span className="font-medium text-sm">{recommendedHarmony.name}</span>
-                <span className="text-xs text-muted-foreground">
-                  {recommendedHarmony.description}
-                </span>
-              </div>
-              <button
-                onClick={() => selectHarmony(recommendedHarmony)}
-                className={cn(
-                  "w-full rounded-lg overflow-hidden border-2 transition-all",
-                  selectedHarmony?.type === recommendedHarmony.type
-                    ? "border-primary ring-2 ring-primary/20"
-                    : "border-transparent hover:border-primary/50"
-                )}
-              >
-                <div 
-                  className="h-12 w-full"
-                  style={{ background: generateGradientPreview(recommendedHarmony.colors) }}
-                />
-                <div className="flex h-8">
-                  {recommendedHarmony.colors.map((color, idx) => (
-                    <div
-                      key={idx}
-                      className="flex-1"
-                      style={{ backgroundColor: color }}
-                    />
-                  ))}
-                </div>
-              </button>
-            </div>
+            <RecommendedCard
+              harmony={recommendedHarmony}
+              isSelected={selectedHarmonyType === recommendedHarmony.type}
+              onClick={() => selectHarmony(recommendedHarmony)}
+            />
           )}
 
-          {/* 所有方案 */}
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            {harmonies
+            {sortedHarmonies
               .filter(h => h.type !== recommendedHarmony?.type)
               .map((harmony) => (
-              <button
+              <HarmonyCard
                 key={harmony.type}
+                harmony={harmony}
+                isSelected={selectedHarmonyType === harmony.type}
                 onClick={() => selectHarmony(harmony)}
-                className={cn(
-                  "group rounded-xl border-2 overflow-hidden transition-all text-left",
-                  selectedHarmony?.type === harmony.type
-                    ? "border-primary ring-2 ring-primary/20"
-                    : "border-border hover:border-primary/50"
-                )}
-              >
-                <div 
-                  className="h-10 w-full"
-                  style={{ background: generateGradientPreview(harmony.colors) }}
-                />
-                <div className="p-3">
-                  <div className="flex items-center gap-2 mb-1">
-                    <span className="font-medium text-sm">{harmony.name}</span>
-                    {selectedHarmony?.type === harmony.type && (
-                      <Check className="w-3.5 h-3.5 text-primary" />
-                    )}
-                  </div>
-                  <p className="text-xs text-muted-foreground line-clamp-1">
-                    {harmony.description}
-                  </p>
-                </div>
-              </button>
+              />
             ))}
           </div>
         </div>
       )}
 
-      {/* 当前颜色预览 */}
-      <div className="bg-muted/50 rounded-xl p-4">
+      <div className="bg-muted/40 rounded-xl p-4 border border-border/30">
         <div className="flex items-center gap-2 mb-3">
           <Info className="w-4 h-4 text-muted-foreground" />
           <span className="text-sm font-medium">当前颜色</span>
@@ -317,7 +211,7 @@ export function DualColorSelector({
           {colors.map((color, idx) => (
             <div
               key={idx}
-              className="w-10 h-10 rounded-lg border-2 border-white shadow-sm"
+              className="w-10 h-10 rounded-lg border-2 border-white shadow-sm hover:scale-105 transition-transform"
               style={{ backgroundColor: color }}
               title={color.toUpperCase()}
             />
@@ -328,11 +222,167 @@ export function DualColorSelector({
   );
 }
 
-// 辅助函数：生成随机颜色
+function ModeButton({
+  active,
+  onClick,
+  icon,
+  label
+}: {
+  active: boolean;
+  onClick: () => void;
+  icon: React.ReactNode;
+  label: string;
+}) {
+  return (
+    <button
+      onClick={onClick}
+      className={cn(
+        "flex-1 flex items-center justify-center gap-2 py-2.5 px-4 rounded-lg text-sm font-medium transition-all duration-200",
+        active 
+          ? "bg-background text-foreground shadow-sm ring-1 ring-border/50" 
+          : "text-muted-foreground hover:text-foreground hover:bg-background/50"
+      )}
+    >
+      {icon}
+      {label}
+    </button>
+  );
+}
+
+function ColorInput({
+  label,
+  value,
+  onChange,
+  disabled = false
+}: {
+  label: string;
+  value: string;
+  onChange: (color: string) => void;
+  disabled?: boolean;
+}) {
+  return (
+    <div className="space-y-2">
+      <label className="text-xs font-medium text-muted-foreground">{label}</label>
+      <div className="flex gap-2">
+        <Input
+          type="color"
+          value={value}
+          onChange={(e) => onChange(e.target.value)}
+          className={cn(
+            "w-12 h-10 p-1 rounded-lg cursor-pointer border-2",
+            disabled && "opacity-50 cursor-not-allowed"
+          )}
+          disabled={disabled}
+        />
+        <Input
+          type="text"
+          value={value.toUpperCase()}
+          onChange={(e) => onChange(e.target.value)}
+          className={cn(
+            "flex-1 font-mono text-sm uppercase",
+            disabled && "opacity-50 cursor-not-allowed"
+          )}
+          disabled={disabled}
+        />
+      </div>
+    </div>
+  );
+}
+
+function RecommendedCard({
+  harmony,
+  isSelected,
+  onClick
+}: {
+  harmony: ColorHarmony;
+  isSelected: boolean;
+  onClick: () => void;
+}) {
+  return (
+    <div className="bg-primary/5 rounded-xl p-4 border border-primary/20 ring-1 ring-primary/10">
+      <div className="flex items-center gap-2 mb-3">
+        <span className="inline-flex items-center gap-1 px-2.5 py-1 bg-primary text-primary-foreground text-xs font-semibold rounded-full">
+          <Star className="w-3.5 h-3.5" />
+          推荐
+        </span>
+        <span className="font-semibold text-sm text-foreground">{harmony.name}</span>
+        <span className="text-xs text-muted-foreground ml-auto">
+          分数: {harmony.score}
+        </span>
+      </div>
+      <p className="text-xs text-muted-foreground mb-3">{harmony.description}</p>
+      <button
+        onClick={onClick}
+        className={cn(
+          "w-full rounded-xl overflow-hidden border-2 transition-all duration-200",
+          isSelected
+            ? "border-primary ring-2 ring-primary/30 shadow-md"
+            : "border-transparent hover:border-primary/40 hover:shadow-sm"
+        )}
+      >
+        <div 
+          className="h-14 w-full"
+          style={{ background: generateGradientPreview(harmony.colors) }}
+        />
+        <div className="flex h-10 bg-background/50">
+          {harmony.colors.map((color, idx) => (
+            <div
+              key={idx}
+              className="flex-1 transition-transform hover:scale-105"
+              style={{ backgroundColor: color }}
+            />
+          ))}
+        </div>
+      </button>
+    </div>
+  );
+}
+
+function HarmonyCard({
+  harmony,
+  isSelected,
+  onClick
+}: {
+  harmony: ColorHarmony;
+  isSelected: boolean;
+  onClick: () => void;
+}) {
+  return (
+    <button
+      onClick={onClick}
+      className={cn(
+        "group rounded-xl border-2 overflow-hidden transition-all duration-200 text-left",
+        isSelected
+          ? "border-primary ring-2 ring-primary/20 shadow-md"
+          : "border-border/60 hover:border-primary/30 hover:shadow-sm hover:-translate-y-0.5"
+      )}
+    >
+      <div 
+        className="h-12 w-full"
+        style={{ background: generateGradientPreview(harmony.colors) }}
+      />
+      <div className="p-3.5 bg-card">
+        <div className="flex items-center gap-2 mb-1.5">
+          <span className="font-semibold text-sm text-foreground">{harmony.name}</span>
+          <span className="text-[10px] text-muted-foreground ml-auto">
+            {harmony.score}分
+          </span>
+          {isSelected && (
+            <Check className="w-3.5 h-3.5 text-primary" />
+          )}
+        </div>
+        <p className="text-xs text-muted-foreground line-clamp-2 leading-relaxed">
+          {harmony.description}
+        </p>
+      </div>
+    </button>
+  );
+}
+
 function generateRandomColor(hue?: number): string {
   const h = hue !== undefined ? hue : Math.floor(Math.random() * 360);
-  const s = Math.floor(Math.random() * 40) + 50; // 50-90%
-  const l = Math.floor(Math.random() * 30) + 40; // 40-70%
+  const s = Math.floor(Math.random() * 40) + 55;
+  const l = Math.floor(Math.random() * 30) + 40;
   return hslToHex(h, s, l);
 }
 

@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useRef, useEffect, useState, useCallback } from 'react';
+import React, { useRef, useEffect, useState, useCallback, useMemo } from 'react';
 import { colorFromWheelPosition, getWheelPosition } from '@/lib/colorRecommendation';
 import { cn } from '@/lib/utils';
 
@@ -11,6 +11,7 @@ interface ColorWheelProps {
   onPrimaryChange: (color: string) => void;
   onSecondaryChange: (color: string) => void;
   className?: string;
+  disabled?: boolean;
 }
 
 export function ColorWheel({
@@ -19,7 +20,8 @@ export function ColorWheel({
   secondaryColor,
   onPrimaryChange,
   onSecondaryChange,
-  className
+  className,
+  disabled = false
 }: ColorWheelProps) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const [dragging, setDragging] = useState<'primary' | 'secondary' | null>(null);
@@ -29,7 +31,6 @@ export function ColorWheel({
   const center = size / 2;
   const radius = (size - 40) / 2;
 
-  // 绘制色轮
   const drawWheel = useCallback(() => {
     const canvas = canvasRef.current;
     if (!canvas) return;
@@ -37,10 +38,8 @@ export function ColorWheel({
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
 
-    // 清空画布
     ctx.clearRect(0, 0, size, size);
 
-    // 绘制色轮背景
     const imageData = ctx.createImageData(size, size);
     const data = imageData.data;
 
@@ -67,7 +66,6 @@ export function ColorWheel({
 
     ctx.putImageData(imageData, 0, 0);
 
-    // 绘制边框
     ctx.beginPath();
     ctx.arc(center, center, radius, 0, Math.PI * 2);
     ctx.strokeStyle = '#e5e7eb';
@@ -75,7 +73,6 @@ export function ColorWheel({
     ctx.stroke();
   }, [center, radius, size]);
 
-  // 将颜色位置转换为画布坐标
   const colorToPosition = useCallback((color: string) => {
     const pos = getWheelPosition(color);
     const angleRad = (pos.angle - 90) * (Math.PI / 180);
@@ -86,7 +83,6 @@ export function ColorWheel({
     };
   }, [center, radius]);
 
-  // 将画布坐标转换为颜色
   const positionToColor = useCallback((x: number, y: number) => {
     const dx = x - center;
     const dy = y - center;
@@ -97,85 +93,83 @@ export function ColorWheel({
     return colorFromWheelPosition(angle, saturation, 50);
   }, [center, radius]);
 
-  // 初始化颜色位置
   useEffect(() => {
     setPrimaryPos(colorToPosition(primaryColor));
     setSecondaryPos(colorToPosition(secondaryColor));
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [colorToPosition, primaryColor, secondaryColor]);
 
-  // 颜色变化时更新位置
-  useEffect(() => {
-    if (dragging !== 'primary') {
-      setPrimaryPos(colorToPosition(primaryColor));
-    }
-  }, [primaryColor, dragging, colorToPosition]);
-
-  useEffect(() => {
-    if (dragging !== 'secondary') {
-      setSecondaryPos(colorToPosition(secondaryColor));
-    }
-  }, [secondaryColor, dragging, colorToPosition]);
-
-  // 绘制色轮
   useEffect(() => {
     drawWheel();
   }, [drawWheel]);
 
-  // 处理鼠标/触摸事件
-  const handleStart = (e: React.MouseEvent | React.TouchEvent, type: 'primary' | 'secondary') => {
-    e.preventDefault();
-    setDragging(type);
-  };
-
-  const handleMove = useCallback((e: MouseEvent | TouchEvent) => {
-    if (!dragging) return;
-
+  const getEventPosition = useCallback((e: MouseEvent | TouchEvent) => {
     const canvas = canvasRef.current;
-    if (!canvas) return;
+    if (!canvas) return null;
 
     const rect = canvas.getBoundingClientRect();
     const clientX = 'touches' in e ? e.touches[0].clientX : e.clientX;
     const clientY = 'touches' in e ? e.touches[0].clientY : e.clientY;
     
-    const x = clientX - rect.left;
-    const y = clientY - rect.top;
+    return {
+      x: clientX - rect.left,
+      y: clientY - rect.top
+    };
+  }, []);
 
+  const clampToWheel = useCallback((x: number, y: number) => {
     const dx = x - center;
     const dy = y - center;
     const distance = Math.sqrt(dx * dx + dy * dy);
 
-    // 限制在色轮内
-    let newX = x;
-    let newY = y;
-    if (distance > radius) {
-      const ratio = radius / distance;
-      newX = center + dx * ratio;
-      newY = center + dy * ratio;
+    if (distance <= radius) {
+      return { x, y };
     }
 
-    const newColor = positionToColor(newX, newY);
+    const ratio = radius / distance;
+    return {
+      x: center + dx * ratio,
+      y: center + dy * ratio
+    };
+  }, [center, radius]);
+
+  const handleStart = useCallback((
+    e: React.MouseEvent | React.TouchEvent, 
+    type: 'primary' | 'secondary'
+  ) => {
+    if (disabled) return;
+    e.preventDefault();
+    e.stopPropagation();
+    setDragging(type);
+  }, [disabled]);
+
+  const handleMove = useCallback((e: MouseEvent | TouchEvent) => {
+    if (!dragging || disabled) return;
+
+    const pos = getEventPosition(e);
+    if (!pos) return;
+
+    const clampedPos = clampToWheel(pos.x, pos.y);
+    const newColor = positionToColor(clampedPos.x, clampedPos.y);
 
     if (dragging === 'primary') {
-      setPrimaryPos({ x: newX, y: newY });
+      setPrimaryPos(clampedPos);
       onPrimaryChange(newColor);
     } else {
-      setSecondaryPos({ x: newX, y: newY });
+      setSecondaryPos(clampedPos);
       onSecondaryChange(newColor);
     }
-  }, [dragging, center, radius, positionToColor, onPrimaryChange, onSecondaryChange]);
+  }, [dragging, disabled, getEventPosition, clampToWheel, positionToColor, onPrimaryChange, onSecondaryChange]);
 
   const handleEnd = useCallback(() => {
     setDragging(null);
   }, []);
 
-  // 添加全局事件监听
   useEffect(() => {
     if (dragging) {
-      window.addEventListener('mousemove', handleMove);
-      window.addEventListener('mouseup', handleEnd);
-      window.addEventListener('touchmove', handleMove);
-      window.addEventListener('touchend', handleEnd);
+      window.addEventListener('mousemove', handleMove, { passive: false });
+      window.addEventListener('mouseup', handleEnd, { passive: false });
+      window.addEventListener('touchmove', handleMove, { passive: false });
+      window.addEventListener('touchend', handleEnd, { passive: false });
 
       return () => {
         window.removeEventListener('mousemove', handleMove);
@@ -186,59 +180,78 @@ export function ColorWheel({
     }
   }, [dragging, handleMove, handleEnd]);
 
+  const primaryClasses = useMemo(() => cn(
+    "absolute w-7 h-7 -ml-3.5 -mt-3.5 rounded-full border-4 border-white shadow-xl transition-all duration-150",
+    dragging === 'primary' 
+      ? "scale-125 z-20 cursor-grabbing" 
+      : "z-10 cursor-grab hover:scale-110",
+    disabled && "opacity-50 cursor-not-allowed"
+  ), [dragging, disabled]);
+
+  const secondaryClasses = useMemo(() => cn(
+    "absolute w-5.5 h-5.5 -ml-2.75 -mt-2.75 rounded-full border-3 border-white shadow-lg transition-all duration-150",
+    dragging === 'secondary' 
+      ? "scale-125 z-20 cursor-grabbing" 
+      : "z-5 cursor-grab hover:scale-110",
+    disabled && "opacity-50 cursor-not-allowed"
+  ), [dragging, disabled]);
+
   return (
-    <div className={cn("relative inline-block", className)}>
+    <div className={cn("relative inline-block select-none", className)}>
       <canvas
         ref={canvasRef}
         width={size}
         height={size}
-        className="rounded-full cursor-crosshair"
+        className={cn(
+          "rounded-full shadow-sm",
+          disabled ? "cursor-not-allowed" : "cursor-crosshair"
+        )}
       />
       
-      {/* 主色选择器 */}
       <div
-        className="absolute w-6 h-6 -ml-3 -mt-3 rounded-full border-3 border-white shadow-lg cursor-grab active:cursor-grabbing transition-transform hover:scale-110"
+        className={primaryClasses}
         style={{
           left: primaryPos.x,
           top: primaryPos.y,
           backgroundColor: primaryColor,
-          boxShadow: `0 2px 8px rgba(0,0,0,0.3), inset 0 0 0 2px white`,
-          zIndex: dragging === 'primary' ? 10 : 5
+          boxShadow: `0 4px 12px rgba(0,0,0,0.25), inset 0 0 0 2px rgba(255,255,255,0.8)`
         }}
         onMouseDown={(e) => handleStart(e, 'primary')}
         onTouchStart={(e) => handleStart(e, 'primary')}
       />
 
-      {/* 次色选择器 */}
       <div
-        className="absolute w-5 h-5 -ml-2.5 -mt-2.5 rounded-full border-3 border-white shadow-lg cursor-grab active:cursor-grabbing transition-transform hover:scale-110"
+        className={secondaryClasses}
         style={{
           left: secondaryPos.x,
           top: secondaryPos.y,
           backgroundColor: secondaryColor,
-          boxShadow: `0 2px 8px rgba(0,0,0,0.3), inset 0 0 0 2px white`,
-          zIndex: dragging === 'secondary' ? 10 : 4
+          boxShadow: `0 3px 10px rgba(0,0,0,0.2), inset 0 0 0 2px rgba(255,255,255,0.8)`
         }}
         onMouseDown={(e) => handleStart(e, 'secondary')}
         onTouchStart={(e) => handleStart(e, 'secondary')}
       />
 
-      {/* 图例 */}
-      <div className="absolute -bottom-8 left-0 right-0 flex justify-center gap-4 text-xs text-muted-foreground">
-        <div className="flex items-center gap-1.5">
-          <div className="w-3 h-3 rounded-full border-2 border-white shadow" style={{ backgroundColor: primaryColor }} />
-          <span>主色</span>
+      <div className="absolute -bottom-10 left-0 right-0 flex justify-center gap-6 text-xs text-muted-foreground">
+        <div className="flex items-center gap-2">
+          <div 
+            className="w-3.5 h-3.5 rounded-full border-2 border-white shadow" 
+            style={{ backgroundColor: primaryColor }} 
+          />
+          <span className="font-medium">主色</span>
         </div>
-        <div className="flex items-center gap-1.5">
-          <div className="w-2.5 h-2.5 rounded-full border-2 border-white shadow" style={{ backgroundColor: secondaryColor }} />
-          <span>次色</span>
+        <div className="flex items-center gap-2">
+          <div 
+            className="w-2.5 h-2.5 rounded-full border-2 border-white shadow" 
+            style={{ backgroundColor: secondaryColor }} 
+          />
+          <span className="font-medium">次色</span>
         </div>
       </div>
     </div>
   );
 }
 
-// HSL转RGB辅助函数
 function hslToRgb(h: number, s: number, l: number): [number, number, number] {
   let r: number, g: number, b: number;
 
